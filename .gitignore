@@ -3,5 +3,7 @@ data/
 Release/
 .settings/
 .metadata/
+.venv/	
 .~lock.*
 
+.venv/
