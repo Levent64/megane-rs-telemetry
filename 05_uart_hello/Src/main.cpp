@@ -37,6 +37,7 @@
 #define STK_CTRL  *((volatile uint32_t*)0xE000E010)
 #define STK_LOAD *((volatile uint32_t*)0xE000E014)
 #define STK_VAL *((volatile uint32_t*)0xE000E018)
+#define NVIC_ISER1 *((volatile uint32_t*)0xE000E104)
 
 #if !defined(__SOFT_FP__) && defined(__ARM_FP)
   #warning "FPU is not initialized, but the project is compiling for an FPU. Please initialize the FPU before use."
@@ -86,6 +87,13 @@ void delay_ms(uint32_t ms)
 		}
 	}
 }
+extern "C" void USART2_IRQHandler(void)
+{
+	char c = USART2_DR;
+	uart_print("IRQ\r\n");
+	if(c=='1') {GPIOA_ODR |= (1<<5);}//allumer une led
+	if(c=='0') {GPIOA_ODR &= ~(1<<5);}//eteindre la lumiere
+}
 int main(void)
 {
 
@@ -102,19 +110,32 @@ int main(void)
 	USART2_CR1 |=(1<<13);//UE
     RCC_AHB1ENR |=(1<<0) |(1<<2);
     GPIOA_MODER |=(1<<10);
+    USART2_CR1 |=(1<<2);//RE
+    USART2_CR1 |=(1<<5);//RXNEIE
+    NVIC_ISER1 |= (1<<6);//activation bit 6 trouve apres 38-32
     volatile uint32_t ms=0;
     uint32_t record=1000000;
 
 	uart_print("Hello UART!\r\n");
 	char buf[64];
+
 	for(;;){
-        while(GPIOC_IDR & (1<<13))
+		/**
+		while(GPIOC_IDR & (1<<13))
         {
         }
         while(!(GPIOC_IDR & (1<<13)))
         {
         }
-
+        **/
+		/**
+		while(!(USART2_SR &(1<<5)) )
+		{}
+		char c = USART2_DR;
+		while(!(USART2_SR&(1<<7))){}   // 1. attendre que DR soit libre (TXE)
+		USART2_DR=c+1;USART2_IRQHandler(void)
+		**/          // 2. écrire le caractère dans DR
+		/**
         bool triche=false;
         uint32_t randomNum=rand()%2999+2000;
         for(uint32_t i=0; i<randomNum;i++)
@@ -149,6 +170,7 @@ int main(void)
             delay_ms(1000);
 
         }
+        **/
 	}
 
 }
