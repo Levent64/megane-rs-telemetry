@@ -159,8 +159,15 @@ int main(void)
 		if(est_rmc(ligne)&& checksum_ok(ligne))
 		{
 			size_t n = decouper(ligne, champs, sizeof(champs)/sizeof(champs[0]));
+			uart_print("[");
 			uart_print(champs[1]);
-			uart_print("\r\n");
+			uart_print("|");
+			uart_print(champs[3]);
+			uart_print("|");
+			uart_print(champs[5]);
+			uart_print("|");
+			uart_print(champs[7]);
+			uart_print("]\r\n");
 		}
 		else if (est_rmc(ligne))
 		{
