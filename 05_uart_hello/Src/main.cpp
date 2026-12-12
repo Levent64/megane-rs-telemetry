@@ -95,6 +95,8 @@ extern "C" void USART2_IRQHandler(void)
 {
 	char c = USART2_DR;
 
+	if(c=='\r') return;
+
 	if(c=='\n')
 	{
 		ligne[index]='\0';
