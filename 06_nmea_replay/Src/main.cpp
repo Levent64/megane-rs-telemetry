@@ -18,6 +18,8 @@
 
 #include <stdint.h>
 #include <cstdio>
+#include <cstring>
+
 
 #include <iostream>
 #include <cstdlib>
@@ -45,7 +47,7 @@
 
 
 char ligne[128];
-volatile size_t index=0;
+volatile size_t idx=0;
 volatile bool ligne_prete=false;
 //method to print a chain of chars
 void uart_print(const char* s)
@@ -59,14 +61,6 @@ void uart_print(const char* s)
 }
 
 
-extern "C" int __io_putchar(int ch)
-{
-    ITM_SendChar(ch);
-    return ch;
-}
-
-
-
 extern "C" void USART2_IRQHandler(void)
 {
 	char c = USART2_DR;
@@ -75,22 +69,28 @@ extern "C" void USART2_IRQHandler(void)
 
 	if(c=='\n')
 	{
-		ligne[index]='\0';
+		ligne[idx]='\0';
 		ligne_prete=true;
 	}
 	else{
 		size_t nb_elements = sizeof(ligne) / sizeof(ligne[0]);
-		if(index<nb_elements-1)
+		if(idx<nb_elements-1)
 		{
-			ligne[index]=c;
-			index++;
+			ligne[idx]=c;
+			idx++;
 		}
 	}
+}
+
+bool est_rmc(const char* l)
+{
+	if(l[0]=='$' &&  !std::strncmp(&l[3], "RMC", 3) ) return true;
+	return false;
 }
 int main(void)
 {
 
-	systick_init();
+
     /* Loop forever */
     RCC_AHB1ENR |=(1<<0);
 	GPIOA_MODER |=(0b10<<4);//PA2
@@ -106,8 +106,6 @@ int main(void)
     USART2_CR1 |=(1<<2);//RE
     USART2_CR1 |=(1<<5);//RXNEIE
     NVIC_ISER1 |= (1<<6);//activation bit 6 trouve apres 38-32
-    volatile uint32_t ms=0;
-    uint32_t record=1000000;
 
 	uart_print("Hello UART!\r\n");
 
@@ -116,10 +114,13 @@ int main(void)
 
 		while(!ligne_prete){
 		}
-		uart_print("[");
-		uart_print(ligne);
-		uart_print("]\r\n");
-		index=0;
+		if(est_rmc(ligne))
+		{
+			uart_print("[RMC]\r\n");
+		}else{
+			uart_print("[autre]\r\n");
+		}
+		idx=0;
 		ligne_prete=false;
 
 
