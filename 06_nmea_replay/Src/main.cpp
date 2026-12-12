@@ -20,7 +20,7 @@
 #include <cstdio>
 #include <cstring>
 
-
+#include <cmath>
 #include <iostream>
 #include <cstdlib>
 #define GPIOA_MODER *((volatile uint32_t*)0x40020000)
@@ -128,6 +128,32 @@ size_t decouper(char* l, char* champs[], size_t max)
 	return n;
 }
 
+long lire_fixe(const char* s, int decimales)
+{
+
+	long v=0;
+	size_t nbaprespoint=0;
+	bool aprespoint=false;
+	for(size_t i=0; s[i]!='\0';i++)
+	{
+
+		if(s[i]=='.') aprespoint= true;
+		else{
+			v=v*10+(s[i]-'0');
+			if(aprespoint) nbaprespoint++;
+		}
+
+
+
+	}
+	while(nbaprespoint < decimales)
+	{
+	    v *= 10;
+	    nbaprespoint++;
+	}
+	return v;
+}
+
 int main(void)
 {
 
@@ -159,6 +185,12 @@ int main(void)
 		if(est_rmc(ligne)&& checksum_ok(ligne))
 		{
 			size_t n = decouper(ligne, champs, sizeof(champs)/sizeof(champs[0]));
+			long vit=lire_fixe(champs[7], 3);
+			char buf[16];
+			snprintf(buf, sizeof(buf), "%ld", vit);
+			uart_print(buf);
+			/*
+			uart_print("\r\n");
 			uart_print("[");
 			uart_print(champs[1]);
 			uart_print("|");
@@ -168,6 +200,7 @@ int main(void)
 			uart_print("|");
 			uart_print(champs[7]);
 			uart_print("]\r\n");
+			*/
 		}
 		else if (est_rmc(ligne))
 		{
