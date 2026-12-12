@@ -87,6 +87,47 @@ bool est_rmc(const char* l)
 	if(l[0]=='$' &&  !std::strncmp(&l[3], "RMC", 3) ) return true;
 	return false;
 }
+bool checksum_ok(const char* l)
+{
+	uint8_t cs=0;
+	size_t i=1;
+	while(l[i]!='\0' && l[i]!='*')
+	{
+		cs^=l[i];
+		i++;
+
+	}
+	if(l[i]=='\0') return false;
+	else {
+		char hex[3];
+		hex[0] = l[i+1];
+		hex[1] = l[i+2];
+		hex[2] = '\0';
+		unsigned long valeur = strtoul(hex, nullptr, 16);
+		return cs==valeur;
+	}
+
+}
+size_t decouper(char* l, char* champs[], size_t max)
+{
+	size_t n=0;
+	champs[n++]=l;
+	size_t i=0;
+	for(i; l[i]!='\0'&&l[i]!='*'; i++)
+	{
+		if(l[i]==',')
+		{
+			l[i]='\0';
+			if(n<max){
+				champs[n]=&l[i+1];
+				n++;
+			}
+		}
+	}
+	if(l[i]=='*') l[i]='\0';
+	return n;
+}
+
 int main(void)
 {
 
@@ -109,15 +150,23 @@ int main(void)
 
 	uart_print("Hello UART!\r\n");
 
+	char* champs[20];
 
 	for(;;){
 
 		while(!ligne_prete){
 		}
-		if(est_rmc(ligne))
+		if(est_rmc(ligne)&& checksum_ok(ligne))
 		{
-			uart_print("[RMC]\r\n");
-		}else{
+			size_t n = decouper(ligne, champs, sizeof(champs)/sizeof(champs[0]));
+			uart_print(champs[1]);
+			uart_print("\r\n");
+		}
+		else if (est_rmc(ligne))
+		{
+			uart_print("[RMC erreur]\r\n");
+		}
+		else{
 			uart_print("[autre]\r\n");
 		}
 		idx=0;
