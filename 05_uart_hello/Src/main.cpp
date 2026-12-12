@@ -43,6 +43,10 @@
   #warning "FPU is not initialized, but the project is compiling for an FPU. Please initialize the FPU before use."
 #endif
 
+
+char ligne[128];
+volatile size_t index=0;
+volatile bool ligne_prete=false;
 //method to print a chain of chars
 void uart_print(const char* s)
 {
@@ -90,9 +94,20 @@ void delay_ms(uint32_t ms)
 extern "C" void USART2_IRQHandler(void)
 {
 	char c = USART2_DR;
-	uart_print("IRQ\r\n");
-	if(c=='1') {GPIOA_ODR |= (1<<5);}//allumer une led
-	if(c=='0') {GPIOA_ODR &= ~(1<<5);}//eteindre la lumiere
+
+	if(c=='\n')
+	{
+		ligne[index]='\0';
+		ligne_prete=true;
+	}
+	else{
+		size_t nb_elements = sizeof(ligne) / sizeof(ligne[0]);
+		if(index<nb_elements-1)
+		{
+			ligne[index]=c;
+			index++;
+		}
+	}
 }
 int main(void)
 {
@@ -120,57 +135,18 @@ int main(void)
 	char buf[64];
 
 	for(;;){
-		/**
-		while(GPIOC_IDR & (1<<13))
-        {
-        }
-        while(!(GPIOC_IDR & (1<<13)))
-        {
-        }
-        **/
-		/**
-		while(!(USART2_SR &(1<<5)) )
-		{}
-		char c = USART2_DR;
-		while(!(USART2_SR&(1<<7))){}   // 1. attendre que DR soit libre (TXE)
-		USART2_DR=c+1;USART2_IRQHandler(void)
-		**/          // 2. écrire le caractère dans DR
-		/**
-        bool triche=false;
-        uint32_t randomNum=rand()%2999+2000;
-        for(uint32_t i=0; i<randomNum;i++)
-        {
-        	delay_ms(1);
-        	if(!(GPIOC_IDR&(1<<13)))
-        	{
-        		triche=true;
-        		break;
-        	}
-        }
-        if(triche){
-        	snprintf(buf, sizeof(buf), "triche!\r\n");
-        	uart_print(buf);
-        }
-        else{
-            GPIOA_ODR |=(1<<5);
 
-            ms=0;
-            while(GPIOC_IDR&(1<<13)){
-            	delay_ms(1);
-            	ms++;
-            }
-            if (ms<record)
-            {
-            	record=ms;
-            }
-            GPIOA_ODR &=~(1<<5);
-            snprintf(buf, sizeof(buf), "reaction: %lu ms record %lu ms \r\n", ms, record);
-            uart_print(buf);
+		while(!ligne_prete){
+		}
+		uart_print("[");
+		uart_print(ligne);
+		uart_print("]\r\n");
+		index=0;
+		ligne_prete=false;
 
-            delay_ms(1000);
 
-        }
-        **/
 	}
 
 }
+
+
