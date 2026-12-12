@@ -153,6 +153,15 @@ long lire_fixe(const char* s, int decimales)
 	}
 	return v;
 }
+long vers_microdeg(const char* s, char hemisphere)
+{
+	long v= lire_fixe(s, 5);
+	long deg=v/10000000;
+	long minutes=v%10000000;
+	long res=deg*1000000+((minutes+3)/6);
+	if (hemisphere=='W' || hemisphere=='S') res=-res;
+	return res;
+}
 
 int main(void)
 {
@@ -185,10 +194,22 @@ int main(void)
 		if(est_rmc(ligne)&& checksum_ok(ligne))
 		{
 			size_t n = decouper(ligne, champs, sizeof(champs)/sizeof(champs[0]));
+
+			/*
 			long vit=lire_fixe(champs[7], 3);
 			char buf[16];
 			snprintf(buf, sizeof(buf), "%ld", vit);
 			uart_print(buf);
+			*/
+			long lat=vers_microdeg(champs[3], champs[4][0]);
+			long lon=vers_microdeg(champs[5], champs[6][0]);
+			char buf[32];
+			snprintf(buf, sizeof(buf), "%ld, %ld", lat, lon);
+			uart_print(buf);
+			uart_print("\r\n");
+
+
+
 			/*
 			uart_print("\r\n");
 			uart_print("[");
