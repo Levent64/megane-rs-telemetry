@@ -67,6 +67,8 @@ extern "C" void USART2_IRQHandler(void)
 
 	if(c=='\r') return;
 
+	if( c=='\$') ligne[idx]='\0';
+
 	if(c=='\n')
 	{
 		ligne[idx]='\0';
@@ -85,6 +87,12 @@ extern "C" void USART2_IRQHandler(void)
 bool est_rmc(const char* l)
 {
 	if(l[0]=='$' &&  !std::strncmp(&l[3], "RMC", 3) ) return true;
+	return false;
+}
+
+bool est_gga(const char* l)
+{
+	if(l[0]=='$' && !std::strncmp(&l[3], "GGA", 3)) return true;
 	return false;
 }
 bool checksum_ok(const char* l)
@@ -197,10 +205,10 @@ int main(void)
 	char* champs[20];
 
 	for(;;){
-
 		while(!ligne_prete){
 		}
-		if(est_rmc(ligne)&& checksum_ok(ligne))
+		bool valide= checksum_ok(ligne);
+		if(est_rmc(ligne)&& valide)
 		{
 			size_t n = decouper(ligne, champs, sizeof(champs)/sizeof(champs[0]));
 
@@ -220,6 +228,10 @@ int main(void)
 			{
 			    uart_print("[RMC invalide]\r\n");
 			}
+		}
+		else if(est_gga(ligne)&&valide)
+		{
+			uart_print("[GGA ok]\r\n");
 		}
 		else if (est_rmc(ligne))
 		{
