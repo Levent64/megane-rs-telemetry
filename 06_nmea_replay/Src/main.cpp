@@ -49,6 +49,8 @@
 char ligne[128];
 volatile size_t idx=0;
 volatile bool ligne_prete=false;
+volatile bool alt_valide=false;
+volatile size_t derniere_alt=0;
 //method to print a chain of chars
 void uart_print(const char* s)
 {
@@ -67,7 +69,7 @@ extern "C" void USART2_IRQHandler(void)
 
 	if(c=='\r') return;
 
-	if( c=='\$') ligne[idx]='\0';
+	if( c=='$') ligne[idx]=ligne[0];
 
 	if(c=='\n')
 	{
@@ -200,6 +202,7 @@ int main(void)
     USART2_CR1 |=(1<<5);//RXNEIE
     NVIC_ISER1 |= (1<<6);//activation bit 6 trouve apres 38-32
 
+
 	uart_print("Hello UART!\r\n");
 
 	char* champs[20];
@@ -219,11 +222,16 @@ int main(void)
 			    long lon   = vers_microdeg(champs[5], champs[6][0]);
 			    long vit   = vitesse_mkmh(champs[7]);
 
-			    char buf[48];
-			    snprintf(buf, sizeof buf, "%06ld,%ld,%ld,%ld", heure, lat, lon, vit);
-			    uart_print(buf);
-			    uart_print("\r\n");
+			    if(!alt_valide) uart_print("[RMC attente GGA]\r\n");
+			    else{
+			    	char buf[48];
+			    	snprintf(buf, sizeof buf, "%06ld,%ld,%ld,%ld", heure, lat, lon, vit);
+			    	uart_print(buf);
+			    	uart_print("\r\n");
+			    }
+
 			}
+
 			else
 			{
 			    uart_print("[RMC invalide]\r\n");
@@ -231,7 +239,18 @@ int main(void)
 		}
 		else if(est_gga(ligne)&&valide)
 		{
-			uart_print("[GGA ok]\r\n");
+			size_t n = decouper(ligne, champs, sizeof(champs)/sizeof(champs[0]));
+			if(n>=10 && champs[6][0]!='0')
+			{
+				derniere_alt=lire_fixe(champs[9],1);
+				alt_valide=true;
+				uart_print("[GGA ok]\r\n");
+
+			}
+			else{
+				uart_print("[GGA invalide]\r\n");
+			}
+
 		}
 		else if (est_rmc(ligne))
 		{
