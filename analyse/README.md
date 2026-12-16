@@ -2,7 +2,7 @@
 
 Desktop application (PySide6 + pyqtgraph) to analyze the GPS recordings of the
 telemetry project: track coloured by speed, speed and altitude curves, a synchronised
-cursor and summary statistics.
+cursor, summary statistics and lap detection (lap times, best lap, delta to best).
 
 ## Install (once, from the repository root)
 
@@ -34,8 +34,27 @@ python -m analyse data/test2_stm32.csv    # open a file directly
 - Arrow keys step one point; Shift + arrow steps 10 points; Home / End jump to the ends.
 - The Time / Distance buttons change the horizontal axis of the curves.
 
+## Laps
+
+The program looks for a start/finish line automatically (the spot the track crosses most
+often) and lists every complete lap: time, delta to the best lap, average and max speed.
+The best lap is shown in purple.
+
+- **Click a lap** in the table to highlight it on the map and on the curves.
+- **Set start/finish**, then click on the track, to place the line yourself
+  (for example on the main straight of a circuit). **Auto line** goes back to the automatic one.
+- The orange tick on the line shows the direction of travel: only crossings in that
+  direction count.
+- Only complete laps are listed: the part of the recording before the first crossing and after
+  the last one is ignored.
+
+How it works (see the docstring at the top of `laps.py`): the line is a point and a
+direction; for each GPS point the sign of `(P - C) . d` tells whether it is before or after
+the line; when it flips from negative to positive between two samples, the exact crossing time
+is interpolated between them. Crossings less than 5 s apart are treated as GPS jitter.
+
 ## Code layout
 
 - `loader.py`: file reading and computations (distance, duration, speeds). No GUI.
-  Lap detection and sectors will live here.
+- `laps.py`: start/finish line, crossings, lap times. No GUI (numpy only).
 - `app.py`: the window.

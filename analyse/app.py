@@ -12,11 +12,12 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QKeySequence, QLinearGradient, QPainter, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QLabel,
-    QMainWindow, QMessageBox, QPushButton, QSplitter, QStackedWidget,
-    QVBoxLayout, QWidget,
+    QAbstractItemView, QApplication, QButtonGroup, QFileDialog, QFrame, QHBoxLayout,
+    QHeaderView, QLabel, QMainWindow, QMessageBox, QPushButton, QSplitter,
+    QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
+from .laps import FinishLine, Lap, auto_line, detect_laps, lap_path, line_at
 from .loader import Track, load
 
 # ---------------------------------------------------------------------------
@@ -24,7 +25,7 @@ from .loader import Track, load
 # ---------------------------------------------------------------------------
 BG, PANEL, BORDER = "#0b0f14", "#121923", "#1f2a37"
 TEXT, MUTED, ACCENT = "#e5e7eb", "#94a3b8", "#f97316"
-BLUE, GREEN = "#3b82f6", "#22c55e"
+BLUE, GREEN, PURPLE = "#3b82f6", "#22c55e", "#c084fc"   # purple = best lap
 
 # Speed colours: blue (slow) -> green -> yellow -> orange (fast)
 CMAP = pg.ColorMap(
@@ -50,6 +51,12 @@ QPushButton {{ background: {PANEL}; color: {TEXT}; border: 1px solid {BORDER};
               border-radius: 8px; padding: 6px 14px; }}
 QPushButton:hover {{ border-color: {ACCENT}; }}
 QPushButton:checked {{ background: {TEXT}; color: {BG}; }}
+QTableWidget {{ background: {PANEL}; color: {TEXT}; border: none; gridline-color: {PANEL};
+               selection-background-color: {BORDER}; selection-color: {TEXT}; }}
+QTableWidget::item {{ padding: 2px 6px; border-bottom: 1px solid {BORDER}; }}
+QHeaderView::section {{ background: {PANEL}; color: {MUTED}; border: none;
+                       border-bottom: 1px solid {BORDER}; padding: 4px 6px;
+                       font-size: 11px; letter-spacing: 1px; }}
 """
 
 
@@ -62,6 +69,13 @@ def duration_text(seconds: float) -> str:
     h, rest = divmod(s, 3600)
     m, s = divmod(rest, 60)
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def lap_text(seconds: float) -> str:
+    """Lap time as m:ss.s  (e.g. 1:23.4)."""
+    tenths = int(round(seconds * 10))
+    m, rest = divmod(tenths, 600)
+    return f"{m}:{rest / 10:04.1f}"
 
 
 def round_number(x: float) -> float:
@@ -195,6 +209,13 @@ class MainWindow(QMainWindow):
         self.idx = 0
         self.locked = False
         self._updating = False   # avoids loops between the two vertical cursors
+        self.line: FinishLine | None = None   # start/finish line
+        self.manual_line = False              # True once the user placed the line by hand
+        self.laps: list[Lap] = []
+        self.crossings: list[float] = []      # times the line was crossed
+        self.sel_lap: int | None = None       # index in self.laps of the highlighted lap
+        self._map_marks: list = []            # items drawn on the map for the line / lap
+        self._curve_marks: list = []          # same on the speed and altitude curves
 
         root = QWidget()
         root.setObjectName("root")
@@ -256,7 +277,9 @@ class MainWindow(QMainWindow):
         tiles.setSpacing(12)
         self.tile_dist, self.tile_duration = Tile("Distance"), Tile("Duration")
         self.tile_mean, self.tile_max = Tile("Average speed"), Tile("Max speed", ACCENT)
-        for tile in (self.tile_dist, self.tile_duration, self.tile_mean, self.tile_max):
+        self.tile_laps, self.tile_best = Tile("Laps"), Tile("Best lap", PURPLE)
+        for tile in (self.tile_dist, self.tile_duration, self.tile_mean, self.tile_max,
+                     self.tile_laps, self.tile_best):
             tiles.addWidget(tile)
         layout.addLayout(tiles)
 
@@ -279,7 +302,17 @@ class MainWindow(QMainWindow):
         split = QSplitter(Qt.Horizontal)
         split.setChildrenCollapsible(False)
 
-        track_frame, track_layout, _ = panel("Track", "hover the track · click to lock · ← → to step")
+        track_frame, track_layout, track_header = panel(
+            "Track", "hover the track · click to lock · ← → to step")
+        self.btn_auto = QPushButton("Auto line")
+        self.btn_auto.setToolTip("Let the program choose the start/finish line")
+        self.btn_auto.clicked.connect(self._auto_line)
+        self.btn_line = QPushButton("Set start/finish")
+        self.btn_line.setCheckable(True)
+        self.btn_line.setToolTip("Then click on the track where the line should be")
+        self.btn_line.toggled.connect(self._pick_mode_changed)
+        track_header.addWidget(self.btn_auto)
+        track_header.addWidget(self.btn_line)
         self.p_track = plot_widget()
         self.p_track.hideAxis("left")
         self.p_track.hideAxis("bottom")
@@ -289,6 +322,30 @@ class MainWindow(QMainWindow):
         self.speed_bar = SpeedBar()
         track_layout.addWidget(self.p_track, 1)
         track_layout.addWidget(self.speed_bar)
+
+        # Lap table
+        lap_header = QHBoxLayout()
+        lap_title = QLabel("LAPS")
+        lap_title.setObjectName("caption")
+        lap_title.setStyleSheet(f"color: {TEXT}; font-weight: 700;")
+        self.lap_hint = QLabel("")
+        self.lap_hint.setObjectName("subtitle")
+        lap_header.addWidget(lap_title)
+        lap_header.addWidget(self.lap_hint)
+        lap_header.addStretch()
+        track_layout.addLayout(lap_header)
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["LAP", "TIME", "Δ BEST", "AVG km/h", "MAX km/h"])
+        self.table.verticalHeader().hide()
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setShowGrid(False)
+        self.table.setFocusPolicy(Qt.NoFocus)    # keep the arrow keys for the track cursor
+        self.table.setFixedHeight(150)
+        self.table.itemSelectionChanged.connect(self._lap_selected)
+        track_layout.addWidget(self.table)
         split.addWidget(track_frame)
 
         right = QWidget()
@@ -359,6 +416,10 @@ class MainWindow(QMainWindow):
         self.track = track
         self.idx = 0
         self.locked = False
+        self.btn_line.setChecked(False)
+        self.manual_line = False
+        self.sel_lap = None
+        self._apply_line(auto_line(track))
         self.chip.setText(track.source)
         self.chip.show()
         self.info.setText(f"{track.name} · {len(track.t)} points, {num(track.sample_rate)} Hz")
@@ -380,6 +441,7 @@ class MainWindow(QMainWindow):
     def _draw_track(self):
         track, p = self.track, self.p_track
         p.clear()
+        self._map_marks = []
         # dark outline so the coloured line stands out
         p.addItem(pg.PlotCurveItem(track.x, track.y,
                                    pen=pg.mkPen(BG, width=8, cap=Qt.RoundCap, join=Qt.RoundJoin)))
@@ -396,14 +458,18 @@ class MainWindow(QMainWindow):
             xs[0::2], xs[1::2] = track.x[i], track.x[i + 1]
             ys[0::2], ys[1::2] = track.y[i], track.y[i + 1]
             color = CMAP.map((c + 0.5) / bins, mode="qcolor")
-            p.addItem(pg.PlotCurveItem(xs, ys, connect="pairs",
-                                       pen=pg.mkPen(color, width=4, cap=Qt.RoundCap)))
+            item = pg.PlotCurveItem(xs, ys, connect="pairs",
+                                    pen=pg.mkPen(color, width=4, cap=Qt.RoundCap))
+            item.setZValue(2)          # above the lap highlight (z=1), below the line (z=5)
+            p.addItem(item)
         # start (green) and finish (white square)
         p.addItem(pg.ScatterPlotItem([track.x[0]], [track.y[0]], size=13,
                                      brush=pg.mkBrush(GREEN), pen=pg.mkPen(BG, width=2)))
         p.addItem(pg.ScatterPlotItem([track.x[-1]], [track.y[-1]], size=13, symbol="s",
                                      brush=pg.mkBrush(TEXT), pen=pg.mkPen(BG, width=2)))
+        self.marker.setZValue(10)
         p.addItem(self.marker)
+        self._draw_map_marks()
         # scale bar
         extent = max(np.ptp(track.x), np.ptp(track.y), 1.0)
         scale = pg.ScaleBar(round_number(extent / 4), suffix="m",
@@ -419,6 +485,7 @@ class MainWindow(QMainWindow):
         by_distance = self.btn_dist.isChecked()
         self.xaxis = track.distance if by_distance else track.t
         label = ("Distance", "m") if by_distance else ("Time", "s")
+        self._curve_marks = []
         for plot in (self.p_speed, self.p_alt):
             plot.clear()
             plot.setLabel("bottom", *label)
@@ -449,7 +516,146 @@ class MainWindow(QMainWindow):
             self.p_alt.plot(self.xaxis, rel, pen=pg.mkPen(QColor(GREEN), width=2),
                             fillLevel=0, brush=fill)
             self.p_alt.addItem(self.line_alt)
+        self._draw_curve_marks()
         self._place_cursors()
+
+    # ---- laps -----------------------------------------------------------------------------
+    def _apply_line(self, line: FinishLine | None):
+        """Detect the laps for this line and update the tiles and the table (no drawing)."""
+        self.line = line
+        self.sel_lap = None
+        if line is None:
+            self.laps, self.crossings = [], []
+        else:
+            self.laps, self.crossings = detect_laps(self.track, line)
+        self._fill_laps()
+
+    def _set_line(self, line: FinishLine | None, manual: bool):
+        """Change the line after the file is loaded, and redraw what depends on it."""
+        self.manual_line = manual
+        self._apply_line(line)
+        self._refresh_map_marks()
+        self.p_track.getViewBox().autoRange(padding=0.12)   # make sure the whole line is visible
+        self._draw_curves()
+
+    def _auto_line(self):
+        if self.track is not None:
+            self.btn_line.setChecked(False)
+            self._set_line(auto_line(self.track), manual=False)
+
+    def _fill_laps(self):
+        laps = self.laps
+        self.table.blockSignals(True)
+        self.table.setRowCount(len(laps))
+        if not laps:
+            self.tile_laps.set("0")
+            self.tile_best.set("–")
+            self.table.hide()
+            self.lap_hint.setText(
+                "No complete lap found. Press “Set start/finish”, then click a spot "
+                "the track passes through at least twice.")
+            self.table.blockSignals(False)
+            return
+        self.table.show()
+        best = min(laps, key=lambda lap: lap.time)
+        self.tile_laps.set(str(len(laps)))
+        self.tile_best.set(lap_text(best.time))
+        how = "line placed by you" if self.manual_line else "line placed automatically"
+        self.lap_hint.setText(f"{how} · click a lap to highlight it")
+        for row, lap in enumerate(laps):
+            delta = "best" if lap is best else f"+{lap.time - best.time:.1f} s"
+            cells = [str(lap.number), lap_text(lap.time), delta,
+                     num(lap.mean_speed), num(lap.max_speed)]
+            for col, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(Qt.AlignCenter)
+                if lap is best:
+                    item.setForeground(QColor(PURPLE))
+                    font = item.font()
+                    font.setBold(True)
+                    item.setFont(font)
+                self.table.setItem(row, col, item)
+        self.table.clearSelection()
+        self.table.blockSignals(False)
+
+    def _lap_selected(self):
+        rows = self.table.selectionModel().selectedRows()
+        self.sel_lap = rows[0].row() if rows else None
+        if self.sel_lap is not None and self.track is not None:
+            lap = self.laps[self.sel_lap]
+            self.select(int(np.searchsorted(self.track.t, lap.t_start)))
+        self._refresh_map_marks()
+        self._draw_curves()
+
+    def _pick_mode_changed(self, on: bool):
+        self.p_track.setCursor(Qt.CrossCursor if on else Qt.ArrowCursor)
+        self.r_state.setText("▶ click on the track to place the start/finish line" if on else
+                             ("● locked" if self.locked else ""))
+
+    def _refresh_map_marks(self):
+        for item in self._map_marks:
+            self.p_track.removeItem(item)
+        self._map_marks = []
+        self._draw_map_marks()
+
+    def _draw_map_marks(self):
+        """Start/finish line and the selected lap, drawn on the map."""
+        p, track = self.p_track, self.track
+        if track is None:
+            return
+
+        def add(item, z):
+            item.setZValue(z)
+            p.addItem(item)
+            self._map_marks.append(item)
+
+        if self.sel_lap is not None:
+            x, y = lap_path(track, self.laps[self.sel_lap])
+            glow = QColor(PURPLE)
+            glow.setAlpha(200)
+            add(pg.PlotCurveItem(x, y, pen=pg.mkPen(glow, width=13, cap=Qt.RoundCap,
+                                                    join=Qt.RoundJoin)), 1)
+        line = self.line
+        if line is None:
+            return
+        (ax, ay), (bx, by) = line.ends
+        add(pg.PlotCurveItem([ax, bx], [ay, by], pen=pg.mkPen(TEXT, width=3)), 5)
+        tick = line.half_width * 0.5          # short orange tick = direction of travel
+        add(pg.PlotCurveItem([line.cx, line.cx + line.dx * tick],
+                             [line.cy, line.cy + line.dy * tick],
+                             pen=pg.mkPen(ACCENT, width=3)), 5)
+        top = (ax, ay) if ay > by else (bx, by)       # label at the upper end of the line
+        label = pg.TextItem("S/F", color=TEXT, anchor=(0.5, 1.1))
+        label.setPos(*top)
+        add(label, 6)
+
+    def _draw_curve_marks(self):
+        """Dashed vertical line at every crossing, and a shaded band for the selected lap."""
+        track = self.track
+        if track is None or self.line is None:
+            return
+        by_distance = self.btn_dist.isChecked()
+
+        def to_axis(t):
+            return float(np.interp(t, track.t, track.distance)) if by_distance else float(t)
+
+        dashed = pg.mkPen(MUTED, width=1, style=Qt.DashLine)
+        for plot in (self.p_speed, self.p_alt):
+            for t in self.crossings:
+                mark = pg.InfiniteLine(pos=to_axis(t), angle=90, movable=False, pen=dashed)
+                mark.setZValue(-1)
+                plot.addItem(mark)
+                self._curve_marks.append(mark)
+            if self.sel_lap is not None:
+                lap = self.laps[self.sel_lap]
+                band = QColor(PURPLE)
+                band.setAlpha(45)
+                region = pg.LinearRegionItem(values=(to_axis(lap.t_start), to_axis(lap.t_end)),
+                                             movable=False, brush=band,
+                                             pen=pg.mkPen(PURPLE, width=1))
+                region.setZValue(-2)
+                plot.addItem(region)
+                self._curve_marks.append(region)
 
     # ---- selected point -----------------------------------------------------------------
     def select(self, i: int):
@@ -483,7 +689,8 @@ class MainWindow(QMainWindow):
 
     # ---- interaction ---------------------------------------------------------------------
     def _hover_track(self, pos):
-        if self.track is None or self.locked:
+        picking = self.btn_line.isChecked()
+        if self.track is None or (self.locked and not picking):
             return
         vb = self.p_track.getViewBox()
         if not vb.sceneBoundingRect().contains(pos):
@@ -507,6 +714,14 @@ class MainWindow(QMainWindow):
 
     def _click(self, event):
         if self.track is None or event.button() != Qt.LeftButton:
+            return
+        if self.btn_line.isChecked():        # "Set start/finish" mode: the click places the line
+            vb = self.p_track.getViewBox()
+            if vb.sceneBoundingRect().contains(event.scenePos()):
+                m = vb.mapSceneToView(event.scenePos())
+                d = (self.track.x - m.x()) ** 2 + (self.track.y - m.y()) ** 2
+                self.btn_line.setChecked(False)
+                self._set_line(line_at(self.track, int(np.argmin(d))), manual=True)
             return
         self.locked = not self.locked
         self.r_state.setText("● locked" if self.locked else "")
