@@ -322,7 +322,7 @@ class MainWindow(QMainWindow):
         self.p_alt.scene().sigMouseMoved.connect(lambda pos: self._hover_curve(self.p_alt, pos))
         self.p_alt.scene().sigMouseClicked.connect(self._click)
         missing = QLabel("No altitude in this file.\n"
-                         "(the STM32 does not send GGA sentences yet)")
+                         "(it needs a 5th column: altitude in tenths of a metre, from the GGA sentences)")
         missing.setObjectName("subtitle")
         missing.setAlignment(Qt.AlignCenter)
         self.alt_stack.addWidget(self.p_alt)

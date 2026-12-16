@@ -9,7 +9,7 @@ import time
 
 import serial
 
-CSV = re.compile(r"^\d{6},-?\d+,-?\d+,\d+$")   # hhmmss,lat_udeg,lon_udeg,speed_mkmh
+CSV = re.compile(r"^\d{6},-?\d+,-?\d+,\d+(,-?\d+)?$")   # hhmmss,lat_udeg,lon_udeg,speed_mkmh
 
 
 def main(port: str, path_in: str, path_out: str, baud: int = 9600) -> None:

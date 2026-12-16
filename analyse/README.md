@@ -24,7 +24,7 @@ python -m analyse data/test2_stm32.csv    # open a file directly
 
 | Source | Format |
 |---|---|
-| STM32 | headerless CSV: `hhmmss,lat_microdeg,lon_microdeg,speed_millikmh` |
+| STM32 | headerless CSV: `hhmmss,lat_microdeg,lon_microdeg,speed_millikmh[,altitude_decimetres]` (the altitude column is optional) |
 | GPS Logger (BasicAirData) | TXT export (`type,date time,latitude,longitude,...`) |
 
 ## Usage

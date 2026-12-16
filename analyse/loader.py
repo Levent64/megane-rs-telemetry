@@ -1,7 +1,7 @@
 """Reading GPS recordings and computing the quantities we care about.
 
 Two formats are recognised automatically:
-  * STM32 CSV:  hhmmss,lat_udeg,lon_udeg,speed_mkmh   (no header)
+  * STM32 CSV:  hhmmss,lat_udeg,lon_udeg,speed_mkmh[,altitude_dm]   (no header)
   * GPS Logger (BasicAirData) TXT export: columns type,date time,latitude,...
 
 This module contains NO user interface: it is reused as-is later for lap detection.
@@ -104,21 +104,28 @@ def _build(name, source, t, lat, lon, speed, altitude=None) -> Track:
 # Format 1: STM32 CSV
 # ---------------------------------------------------------------------------
 def _load_stm32(path: Path) -> Track:
-    t, lat, lon, speed = [], [], [], []
+    """hhmmss,lat_udeg,lon_udeg,speed_mkmh[,altitude_dm]  (altitude: tenths of a metre)."""
+    t, lat, lon, speed, alt = [], [], [], [], []
     offset = 0.0              # +24 h each time we pass midnight
     previous = None
+    columns = None            # 4 or 5, must be the same on every line
     with open(path, newline="") as f:
         for number, row in enumerate(csv.reader(f), start=1):
             if not row:
                 continue
-            if len(row) != 4:
-                raise ValueError(f"line {number}: expected 4 columns, found {len(row)}")
+            if len(row) not in (4, 5):
+                raise ValueError(f"line {number}: expected 4 or 5 columns, found {len(row)}")
+            if columns is None:
+                columns = len(row)
+            elif len(row) != columns:
+                raise ValueError(f"line {number}: {len(row)} columns, but earlier lines had {columns}")
             try:
                 hhmmss = int(row[0])
                 hours, rest = divmod(hhmmss, 10000)
                 minutes, seconds = divmod(rest, 100)
                 secs = hours * 3600 + minutes * 60 + seconds
                 la, lo, v = int(row[1]), int(row[2]), int(row[3])
+                a = int(row[4]) if columns == 5 else None
             except ValueError:
                 raise ValueError(f"line {number}: non-numeric values") from None
             if previous is not None and secs + offset < previous - 43200:
@@ -129,7 +136,9 @@ def _load_stm32(path: Path) -> Track:
             lat.append(la / 1e6)       # microdegrees -> degrees
             lon.append(lo / 1e6)
             speed.append(v / 1000.0)   # thousandths of km/h -> km/h
-    return _build(path.name, "STM32", t, lat, lon, speed)
+            if a is not None:
+                alt.append(a / 10.0)   # tenths of a metre -> metres
+    return _build(path.name, "STM32", t, lat, lon, speed, alt if columns == 5 else None)
 
 
 # ---------------------------------------------------------------------------
@@ -163,6 +172,6 @@ def load(path: str | Path) -> Track:
         first_line = f.readline()
     if first_line.startswith("type,date time"):
         return _load_gpslogger(path)
-    if first_line.count(",") == 3:
+    if first_line.count(",") in (3, 4):
         return _load_stm32(path)
     raise ValueError("unrecognized format (expected STM32 CSV or GPS Logger TXT)")

@@ -222,12 +222,16 @@ int main(void)
 			    long lon   = vers_microdeg(champs[5], champs[6][0]);
 			    long vit   = vitesse_mkmh(champs[7]);
 
-			    if(!alt_valide) uart_print("[RMC attente GGA]\r\n");
-			    else{
-			    	char buf[48];
-			    	snprintf(buf, sizeof buf, "%06ld,%ld,%ld,%ld", heure, lat, lon, vit);
+			    if(alt_valide)
+			    {
+			    	char buf[64];
+			    	snprintf(buf, sizeof buf, "%06ld,%ld,%ld,%ld,%ld", heure, lat, lon, vit, derniere_alt);
 			    	uart_print(buf);
 			    	uart_print("\r\n");
+			    }
+			    else{
+			    	uart_print("[RMC attente GGA]\r\n");
+
 			    }
 
 			}
